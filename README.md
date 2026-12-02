@@ -1,2 +1,30 @@
-# optimizar
-Optimiza y tokeniza archivos para pasar a un agente, reduce el consumo de tokens por promt, elimina de un archivo los caracteres no necesarios para que el agente entienda el objetivo del archivo, generalmente archivos de resumen de un agente para pasar a otro.
+# Optimizador de memoria para agentes
+
+Aplicación local de escritorio para reunir el contenido de un archivo o proyecto en `MemoriaOptimizada.md`, con un índice y estructura detectable para facilitar su lectura por un agente.
+
+## Requisitos
+
+- Windows
+- Python 3.10 o posterior, con Tkinter disponible
+
+No requiere paquetes externos ni envía archivos a servicios remotos.
+
+## Uso
+
+1. Ejecuta `py app.py`.
+2. Escribe la ruta de un archivo o carpeta.
+3. Pulsa **Generar MemoriaOptimizada.md**.
+
+El resultado se guarda en el Escritorio. Si ya existe un `MemoriaOptimizada.md`, se reemplaza automáticamente.
+
+## Procesamiento
+
+- Recorre subcarpetas y omite carpetas ocultas, `.git`, `venv`, `.venv`, `node_modules` y `__pycache__`.
+- Omite archivos binarios y conserva archivos de texto que pueda decodificar.
+- Detecta encabezados Markdown, símbolos e importaciones o referencias explícitas cuando reconoce su sintaxis.
+- Conserva el contenido textual original dentro de bloques de código. No genera resúmenes semánticos: sin un modelo de IA no es posible resumir arbitrariamente el contenido y garantizar que no se omita información importante.
+- Si un archivo no se puede leer, lo indica en el resultado y continúa con los demás.
+
+## Pruebas
+
+Ejecuta `py -m unittest discover -s tests` desde la carpeta del proyecto.
