@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memory_optimizer import scan_path, write_memory
+from memory_optimizer import _clean_document_text, scan_path, write_memory
 
 
 class ScanPathTests(unittest.TestCase):
@@ -59,10 +59,46 @@ class ScanPathTests(unittest.TestCase):
             result = write_memory(source, output)
             markdown = output.read_text(encoding="utf-8")
 
-            self.assertIn(f"- Fecha de generación: {result.generated_at}", markdown)
-            self.assertIn("### `README.md`", markdown)
-            self.assertIn("# Project\nUseful content.", markdown)
+            self.assertIn(f"Fecha de generación: {result.generated_at}", markdown)
+            self.assertIn("Archivo: README.md", markdown)
+            self.assertIn("Project\nUseful content.", markdown)
+            self.assertNotIn("\n- ", markdown)
             self.assertNotIn("old output", markdown)
+
+    def test_cleans_document_formatting_but_preserves_fenced_code(self) -> None:
+        original = (
+            "# Title\n\n"
+            "- **First item**\n"
+            "- [Second](https://example.test)\n"
+            "Text   with   extra spaces.\n\n"
+            "```py\nprint(\"**keep**\")\n```\n"
+        )
+
+        cleaned = _clean_document_text("guide.md", original)
+
+        self.assertEqual(
+            cleaned,
+            "Title\n\n"
+            "First item\n"
+            "Second (https://example.test)\n"
+            "Text with extra spaces.\n\n"
+            "```py\nprint(\"**keep**\")\n```",
+        )
+
+    def test_cleans_text_bullets_and_redundant_whitespace(self) -> None:
+        original = "Overview   text\n\n- first   detail\n  2. second detail\n"
+
+        cleaned = _clean_document_text("notes.txt", original)
+
+        self.assertEqual(
+            cleaned,
+            "Overview text\n\nfirst detail\nsecond detail",
+        )
+
+    def test_does_not_clean_source_code(self) -> None:
+        code = "def f(x):\n    return x * 2\n"
+
+        self.assertEqual(_clean_document_text("module.py", code), code)
 
 
 if __name__ == "__main__":

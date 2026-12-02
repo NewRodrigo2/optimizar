@@ -8,7 +8,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 
 OUTPUT_NAME = "MemoriaOptimizada.md"
@@ -106,6 +106,7 @@ class FileRecord:
     path: str
     content: str | None
     line_count: int
+    headings: tuple[str, ...] = ()
     references: tuple[str, ...] = ()
     symbols: tuple[str, ...] = ()
     error: str | None = None
@@ -194,6 +195,91 @@ def _extract_structure(path: str, content: str) -> tuple[tuple[str, ...], tuple[
     return headings, tuple(references), tuple(symbols)
 
 
+def _strip_inline_markdown(line: str) -> str:
+    inline_code: list[str] = []
+
+    def preserve_code(match: re.Match[str]) -> str:
+        inline_code.append(match.group(1))
+        return f"\x00{len(inline_code) - 1}\x00"
+
+    line = re.sub(r"`+([^`]+)`+", preserve_code, line)
+    line = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", r"\1 (\2)", line)
+    line = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", line)
+    for marker in ("**", "__", "~~"):
+        line = re.sub(
+            re.escape(marker) + r"(.+?)" + re.escape(marker), r"\1", line
+        )
+    line = re.sub(r"(?<!\w)\*([^*]+)\*(?!\w)", r"\1", line)
+    line = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"\1", line)
+    for index, code in enumerate(inline_code):
+        line = line.replace(f"\x00{index}\x00", code)
+    return line
+
+
+def _clean_document_text(path: str, content: str) -> str:
+    """Remove non-semantic Markdown/text formatting while retaining the wording."""
+    extension = Path(path).suffix.lower()
+    if extension not in {".md", ".txt"}:
+        return content
+
+    markdown = extension == ".md"
+    output: list[str] = []
+    paragraph: list[str] = []
+    in_fence = False
+    fence_token = ""
+
+    def flush_paragraph() -> None:
+        if paragraph:
+            output.append(" ".join(paragraph))
+            paragraph.clear()
+
+    for original_line in content.splitlines():
+        stripped = original_line.strip()
+        fence_match = re.match(r"^(`{3,}|~{3,})", stripped) if markdown else None
+        if in_fence:
+            output.append(original_line.rstrip())
+            marker = re.escape(fence_token[0])
+            if re.fullmatch(marker + "{" + str(len(fence_token)) + r",}\s*", stripped):
+                in_fence = False
+                fence_token = ""
+            continue
+        if fence_match:
+            flush_paragraph()
+            fence_token = fence_match.group(1)
+            in_fence = True
+            output.append(original_line.rstrip())
+            continue
+        if not stripped:
+            flush_paragraph()
+            if output and output[-1] != "":
+                output.append("")
+            continue
+
+        line = original_line
+        is_heading = markdown and bool(re.match(r"^\s{0,3}#{1,6}\s+", line))
+        is_quote = markdown and bool(re.match(r"^\s*>\s?", line))
+        is_list_item = bool(re.match(r"^\s*(?:[-+*]|\d+[.)])\s+", line))
+        if markdown:
+            if re.fullmatch(r"(?:\s*[-*_]\s*){3,}", line):
+                flush_paragraph()
+                continue
+            line = re.sub(r"^\s{0,3}#{1,6}\s*", "", line)
+            line = re.sub(r"^\s*>\s?", "", line)
+        line = re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", line)
+        if markdown:
+            line = _strip_inline_markdown(line)
+        line = re.sub(r"[ \t]+", " ", line).strip()
+        if line:
+            if is_heading or is_quote or is_list_item:
+                flush_paragraph()
+                output.append(line)
+            else:
+                paragraph.append(line)
+
+    flush_paragraph()
+    return "\n".join(output).strip()
+
+
 def _read_record(path: Path, relative_path: str) -> FileRecord | None:
     if path.suffix.lower() in BINARY_EXTENSIONS:
         return None
@@ -210,10 +296,13 @@ def _read_record(path: Path, relative_path: str) -> FileRecord | None:
 
     content = content.replace("\r\n", "\n").replace("\r", "\n")
     headings, references, symbols = _extract_structure(relative_path, content)
+    original_line_count = len(content.splitlines())
+    content = _clean_document_text(relative_path, content)
     return FileRecord(
         path=relative_path,
         content=content,
-        line_count=len(content.splitlines()),
+        line_count=original_line_count,
+        headings=headings,
         references=references,
         symbols=symbols,
     )
@@ -264,56 +353,43 @@ def scan_path(source_path: str | Path, output_path: str | Path | None = None) ->
 
 
 def _tree_lines(records: tuple[FileRecord, ...]) -> list[str]:
-    tree: dict[str, dict] = {}
-    for record in records:
-        node = tree
-        parts = PurePosixPath(record.path).parts
-        for part in parts:
-            node = node.setdefault(part, {})
-
-    result: list[str] = []
-
-    def visit(node: dict[str, dict], depth: int) -> None:
-        for name in sorted(node, key=str.casefold):
-            result.append(f'{"  " * depth}- `{name}`')
-            visit(node[name], depth + 1)
-
-    visit(tree, 0)
-    return result
+    return [record.path for record in records]
 
 
 def render_markdown(result: ScanResult) -> str:
     lines = [
-        "# Memoria optimizada del proyecto",
+        "Memoria optimizada del proyecto",
         "",
-        f"- Fecha de generación: {result.generated_at}",
-        f"- Ruta de origen: `{result.source}`",
-        "- Método: extracción local y determinista; el contenido textual original se conserva.",
+        f"Fecha de generación: {result.generated_at}",
+        f"Ruta de origen: {result.source}",
+        "Método: extracción local y determinista.",
         "",
-        "## Índice de archivos",
+        "Índice de archivos",
         "",
     ]
     tree = _tree_lines(result.records)
-    lines.extend(tree or ["- No se encontraron archivos de texto."])
-    lines.extend(["", "## Contenido y estructura", ""])
+    lines.extend(tree or ["No se encontraron archivos de texto."])
+    lines.extend(["", "Contenido y estructura", ""])
 
     for record in result.records:
-        lines.extend([f"### `{record.path}`", ""])
+        lines.extend([f"Archivo: {record.path}", ""])
         if record.error:
-            lines.extend([f"- Estado: no se pudo leer ({record.error})", ""])
+            lines.extend([f"Estado: no se pudo leer ({record.error})", ""])
             continue
 
-        lines.append(f"- Líneas: {record.line_count}")
-        headings, _, _ = _extract_structure(record.path, record.content or "")
-        if headings:
-            lines.extend(["- Encabezados detectados:"])
-            lines.extend(f"  - {heading}" for heading in headings)
+        lines.append(f"Líneas en el original: {record.line_count}")
+        if record.headings:
+            lines.extend(["Encabezados detectados:"])
+            lines.extend(
+                f"  {heading.strip().lstrip('#').strip()}"
+                for heading in record.headings
+            )
         if record.symbols:
-            lines.extend(["- Símbolos detectados:"])
-            lines.extend(f"  - `{symbol}`" for symbol in record.symbols)
+            lines.extend(["Símbolos detectados:"])
+            lines.extend(f"  {symbol}" for symbol in record.symbols)
         if record.references:
-            lines.extend(["- Importaciones o referencias explícitas detectadas:"])
-            lines.extend(f"  - `{reference}`" for reference in record.references)
+            lines.extend(["Importaciones o referencias explícitas detectadas:"])
+            lines.extend(f"  {reference}" for reference in record.references)
 
         language = LANGUAGES.get(Path(record.path).suffix.lower(), "")
         fence = "```"
@@ -330,8 +406,8 @@ def render_markdown(result: ScanResult) -> str:
         )
 
     if result.walk_errors:
-        lines.extend(["## Errores al recorrer carpetas", ""])
-        lines.extend(f"- {error}" for error in result.walk_errors)
+        lines.extend(["Errores al recorrer carpetas", ""])
+        lines.extend(result.walk_errors)
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
