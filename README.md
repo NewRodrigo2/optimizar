@@ -30,3 +30,9 @@ El resultado se guarda en el Escritorio. Si ya existe un `MemoriaOptimizada.md`,
 ## Pruebas
 
 Ejecuta `py -m unittest discover -s tests` desde la carpeta del proyecto.
+
+## Ejecutable de Windows
+
+GitHub Actions genera `OptimizadorMemoria.exe` automáticamente al subir cambios a la rama `main`. También puedes iniciar la generación manualmente desde la pestaña **Actions**, seleccionando **Build Windows executable** y pulsando **Run workflow**.
+
+Cuando termine correctamente, abre la ejecución y descarga el artefacto `OptimizadorMemoria-Windows`. Extrae el `.exe` del ZIP para ejecutarlo en Windows sin instalar Python.
